@@ -102,23 +102,49 @@ class InnerTubeClient {
         }.getOrElse { emptyList() }
     }
 
+    private fun iosMusicContext() = buildJsonObject {
+        putJsonObject("client") {
+            put("clientName", "IOS_MUSIC")
+            put("clientVersion", "7.29.1")
+            put("deviceModel", "iPhone16,2")
+            put("hl", "ru")
+            put("gl", "KZ")
+        }
+    }
+
     suspend fun getStreamUrls(videoId: String): ResolvedStreams? = withContext(Dispatchers.IO) {
+        fetchStreamsWithContext(
+            videoId = videoId,
+            clientContext = androidMusicContext(),
+            userAgent = "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14)"
+        ) ?: fetchStreamsWithContext(
+            videoId = videoId,
+            clientContext = iosMusicContext(),
+            userAgent = "com.google.ios.youtubemusic/7.29.1 (iPhone16,2; U; CPU iOS 17_5 like Mac OS X)"
+        )
+    }
+
+    private fun fetchStreamsWithContext(
+        videoId: String,
+        clientContext: JsonObject,
+        userAgent: String
+    ): ResolvedStreams? {
         val body = buildJsonObject {
-            put("context", androidMusicContext())
+            put("context", clientContext)
             put("videoId", videoId)
         }.toString().toRequestBody(mediaTypeJson)
 
         val req = Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
             .post(body)
-            .header("User-Agent", "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14)")
+            .header("User-Agent", userAgent)
             .build()
 
-        runCatching {
+        return runCatching {
             client.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string() ?: return@withContext null
+                val raw = resp.body?.string() ?: return null
                 val root = json.parseToJsonElement(raw).jsonObject
-                val streamingData = root["streamingData"]?.jsonObject ?: return@withContext null
+                val streamingData = root["streamingData"]?.jsonObject ?: return null
                 val adaptive = streamingData["adaptiveFormats"]?.jsonArray ?: JsonArray(emptyList())
 
                 var bestAudioUrl: String? = null
@@ -142,7 +168,6 @@ class InnerTubeClient {
                         }
                     } else if (mime.startsWith("video/mp4")) {
                         val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
-                        // Target 360p-480p for crisp, low-bandwidth background loop
                         if (height in 360..480 && height > bestVideoHeight) {
                             bestVideoHeight = height
                             bestVideoUrl = url
@@ -153,7 +178,7 @@ class InnerTubeClient {
                     }
                 }
 
-                val finalAudio = bestAudioUrl ?: return@withContext null
+                val finalAudio = bestAudioUrl ?: return null
                 ResolvedStreams(
                     audioUrl = finalAudio,
                     videoOnlyUrl = bestVideoUrl,

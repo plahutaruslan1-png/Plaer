@@ -1,6 +1,7 @@
 package com.waveglass.player
 
 import android.app.Application
+import android.content.Intent
 import com.waveglass.player.data.download.OfflineDownloadManager
 import com.waveglass.player.data.local.LocalMediaScanner
 import com.waveglass.player.data.local.WaveDatabase
@@ -8,6 +9,9 @@ import com.waveglass.player.data.wave.MyWaveEngine
 import com.waveglass.player.data.youtube.InnerTubeClient
 import com.waveglass.player.player.EqualizerEngine
 import com.waveglass.player.player.PlayerController
+import java.io.PrintWriter
+import java.io.StringWriter
+import kotlin.system.exitProcess
 
 class WaveGlassApp : Application() {
     lateinit var database: WaveDatabase
@@ -27,6 +31,17 @@ class WaveGlassApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+            val sw = StringWriter()
+            throwable.printStackTrace(PrintWriter(sw))
+            val intent = Intent(this, CrashActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                putExtra("stacktrace", sw.toString())
+            }
+            startActivity(intent)
+            exitProcess(1)
+        }
+
         database = WaveDatabase.getInstance(this)
         innerTubeClient = InnerTubeClient()
         localMediaScanner = LocalMediaScanner(this)

@@ -132,7 +132,7 @@ fun WaveGlassRoot() {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Ambient Liquid Glass backdrop
+        // Ambient Liquid Glass backdrop (sibling layer for Haze)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -142,12 +142,14 @@ fun WaveGlassRoot() {
                     )
                 )
                 .haze(state = rootHazeState)
-        ) {
+        )
+
+        Box(modifier = Modifier.fillMaxSize()) {
             when (selectedNavTab) {
                 0 -> WaveHomeScreen(
                     waveSettings = waveSettings,
                     isWaveMode = isWaveMode,
-                    recentTracks = recentEntities.map { it.toDomain() },
+                    recentTracks = remember(recentEntities) { recentEntities.map { it.toDomain() } },
                     currentTrackId = currentTrack?.id,
                     downloadProgress = downloadProgress,
                     hazeState = rootHazeState,
@@ -194,9 +196,9 @@ fun WaveGlassRoot() {
                 )
 
                 2 -> LibraryScreen(
-                    downloadedTracks = downloadedEntities.map { it.toDomain() },
+                    downloadedTracks = remember(downloadedEntities) { downloadedEntities.map { it.toDomain() } },
                     localTracks = localTracks,
-                    likedTracks = likedEntities.map { it.toDomain() },
+                    likedTracks = remember(likedEntities) { likedEntities.map { it.toDomain() } },
                     currentTrackId = currentTrack?.id,
                     downloadProgress = downloadProgress,
                     hazeState = rootHazeState,

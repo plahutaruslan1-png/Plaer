@@ -91,7 +91,7 @@ fun TrackRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlass(
-                hazeState = hazeState,
+                hazeState = null,
                 shape = RoundedCornerShape(18.dp),
                 tintAlpha = if (isCurrent) 0.22f else 0.10f
             )

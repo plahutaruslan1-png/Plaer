@@ -35,6 +35,7 @@ class PlayerController(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var mediaController: MediaController? = null
+    private var pendingPlayback: Pair<Track, Uri>? = null
     private var progressJob: Job? = null
 
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
@@ -84,6 +85,10 @@ class PlayerController(
                         }
                     }
                 })
+            }
+            pendingPlayback?.let { (t, u) ->
+                pendingPlayback = null
+                startExoPlayback(t, u)
             }
             startProgressTicker()
         }, ContextCompat.getMainExecutor(context))
@@ -235,7 +240,11 @@ class PlayerController(
     }
 
     private fun startExoPlayback(track: Track, uri: Uri) {
-        val mc = mediaController ?: return
+        val mc = mediaController
+        if (mc == null) {
+            pendingPlayback = track to uri
+            return
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)

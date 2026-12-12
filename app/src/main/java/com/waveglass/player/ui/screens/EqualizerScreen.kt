@@ -58,16 +58,17 @@ fun EqualizerScreen(
 ) {
     val eqHazeState = remember { HazeState() }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF141B2D), DeepSpaceBg)
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF141B2D), DeepSpaceBg)
+                    )
                 )
-            )
-            .haze(state = eqHazeState)
-    ) {
+                .haze(state = eqHazeState)
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()

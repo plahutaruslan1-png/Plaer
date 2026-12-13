@@ -69,6 +69,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
     implementation(libs.haze)
-    implementation(libs.newpipe.extractor)
-    coreLibraryDesugaring(libs.desugar.jdk.libs)
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.4")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.2")
 }

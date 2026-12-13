@@ -14,14 +14,18 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 data class ResolvedStreams(
     val audioUrl: String,
@@ -30,10 +34,17 @@ data class ResolvedStreams(
 )
 
 class InnerTubeClient {
-    private val client = OkHttpClient.Builder()
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
+
+    init {
+        runCatching {
+            NewPipe.init(NewPipeDownloader(httpClient))
+        }
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
     private val mediaTypeJson = "application/json; charset=utf-8".toMediaType()
@@ -47,33 +58,49 @@ class InnerTubeClient {
         }
     }
 
-    private fun androidMusicContext() = buildJsonObject {
-        putJsonObject("client") {
-            put("clientName", "ANDROID_MUSIC")
-            put("clientVersion", "7.29.52")
-            put("androidSdkVersion", 34)
-            put("hl", "ru")
-            put("gl", "KZ")
-        }
+    suspend fun searchSongs(query: String): List<Track> = withContext(Dispatchers.IO) {
+        val ytMusicResults = searchViaWebRemix(query)
+        if (ytMusicResults.isNotEmpty()) return@withContext ytMusicResults
+
+        // Fallback to NewPipe YouTube Search if WEB_REMIX returns empty
+        runCatching {
+            val extractor = ServiceList.YouTube.getSearchExtractor(query)
+            extractor.fetchPage()
+            extractor.initialPage.items
+                .filterIsInstance<StreamInfoItem>()
+                .mapNotNull { item ->
+                    val vid = extractVideoId(item.url) ?: return@mapNotNull null
+                    Track(
+                        id = "yt_$vid",
+                        title = item.name ?: "Без названия",
+                        artist = item.uploaderName ?: "YouTube",
+                        durationMs = (item.duration.coerceAtLeast(0L)) * 1000L,
+                        artworkUrl = item.thumbnails.lastOrNull()?.url,
+                        source = TrackSource.YOUTUBE,
+                        youtubeVideoId = vid,
+                        hasVideoClip = true
+                    )
+                }
+        }.getOrElse { emptyList() }
     }
 
-    suspend fun searchSongs(query: String): List<Track> = withContext(Dispatchers.IO) {
+    private fun searchViaWebRemix(query: String): List<Track> {
         val body = buildJsonObject {
             put("context", webRemixContext())
             put("query", query)
-            put("params", "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D") // Songs filter
+            put("params", "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D")
         }.toString().toRequestBody(mediaTypeJson)
 
         val req = Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
             .post(body)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
             .header("Origin", "https://music.youtube.com")
             .build()
 
-        runCatching {
-            client.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string() ?: return@withContext emptyList()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: return emptyList()
                 parseSearchOrShelfTracks(json.parseToJsonElement(raw))
             }
         }.getOrElse { emptyList() }
@@ -90,58 +117,68 @@ class InnerTubeClient {
         val req = Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
             .post(body)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
             .header("Origin", "https://music.youtube.com")
             .build()
 
         runCatching {
-            client.newCall(req).execute().use { resp ->
+            httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string() ?: return@withContext emptyList()
                 parseRadioTracks(json.parseToJsonElement(raw))
             }
         }.getOrElse { emptyList() }
     }
 
-    private fun iosMusicContext() = buildJsonObject {
-        putJsonObject("client") {
-            put("clientName", "IOS_MUSIC")
-            put("clientVersion", "7.29.1")
-            put("deviceModel", "iPhone16,2")
-            put("hl", "ru")
-            put("gl", "KZ")
-        }
-    }
-
     suspend fun getStreamUrls(videoId: String): ResolvedStreams? = withContext(Dispatchers.IO) {
-        fetchStreamsWithContext(
-            videoId = videoId,
-            clientContext = androidMusicContext(),
-            userAgent = "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14)"
-        ) ?: fetchStreamsWithContext(
-            videoId = videoId,
-            clientContext = iosMusicContext(),
-            userAgent = "com.google.ios.youtubemusic/7.29.1 (iPhone16,2; U; CPU iOS 17_5 like Mac OS X)"
-        )
+        // Primary: NewPipeExtractor (handles signature deobfuscation & n-parameter throttling)
+        val newPipeResult = runCatching {
+            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+            val audioUrl = info.audioStreams
+                .filter { !it.content.isNullOrBlank() }
+                .maxByOrNull { it.averageBitrate }
+                ?.content
+                ?: return@runCatching null
+
+            val videoUrl = info.videoOnlyStreams
+                .filter { !it.content.isNullOrBlank() && (it.format?.mimeType?.contains("mp4") == true) }
+                .minByOrNull { abs(it.height - 480) }
+                ?.content
+
+            ResolvedStreams(
+                audioUrl = audioUrl,
+                videoOnlyUrl = videoUrl,
+                durationMs = (info.duration.coerceAtLeast(0L)) * 1000L
+            )
+        }.getOrNull()
+
+        if (newPipeResult != null) return@withContext newPipeResult
+
+        // Secondary fallback: direct ANDROID_MUSIC player endpoint
+        fetchDirectAndroidMusic(videoId)
     }
 
-    private fun fetchStreamsWithContext(
-        videoId: String,
-        clientContext: JsonObject,
-        userAgent: String
-    ): ResolvedStreams? {
+    private fun fetchDirectAndroidMusic(videoId: String): ResolvedStreams? {
         val body = buildJsonObject {
-            put("context", clientContext)
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", "ANDROID_MUSIC")
+                    put("clientVersion", "7.29.52")
+                    put("androidSdkVersion", 34)
+                    put("hl", "ru")
+                    put("gl", "KZ")
+                }
+            }
             put("videoId", videoId)
         }.toString().toRequestBody(mediaTypeJson)
 
         val req = Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
             .post(body)
-            .header("User-Agent", userAgent)
+            .header("User-Agent", "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14)")
             .build()
 
         return runCatching {
-            client.newCall(req).execute().use { resp ->
+            httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string() ?: return null
                 val root = json.parseToJsonElement(raw).jsonObject
                 val streamingData = root["streamingData"]?.jsonObject ?: return null
@@ -161,31 +198,26 @@ class InnerTubeClient {
                     val dur = obj["approxDurationMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
                     if (dur > 0) durationMs = dur
 
-                    if (mime.startsWith("audio/")) {
-                        if (bitrate > bestAudioBitrate) {
-                            bestAudioBitrate = bitrate
-                            bestAudioUrl = url
-                        }
+                    if (mime.startsWith("audio/") && bitrate > bestAudioBitrate) {
+                        bestAudioBitrate = bitrate
+                        bestAudioUrl = url
                     } else if (mime.startsWith("video/mp4")) {
                         val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
                         if (height in 360..480 && height > bestVideoHeight) {
                             bestVideoHeight = height
                             bestVideoUrl = url
-                        } else if (bestVideoUrl == null && height in 240..720) {
-                            bestVideoHeight = height
-                            bestVideoUrl = url
                         }
                     }
                 }
-
-                val finalAudio = bestAudioUrl ?: return null
-                ResolvedStreams(
-                    audioUrl = finalAudio,
-                    videoOnlyUrl = bestVideoUrl,
-                    durationMs = durationMs
-                )
+                bestAudioUrl?.let { ResolvedStreams(it, bestVideoUrl, durationMs) }
             }
         }.getOrNull()
+    }
+
+    private fun extractVideoId(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val match = Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(url)
+        return match?.groupValues?.getOrNull(1)
     }
 
     private fun parseSearchOrShelfTracks(root: JsonElement): List<Track> {
@@ -243,15 +275,9 @@ class InnerTubeClient {
         when (element) {
             is JsonObject -> {
                 element[targetKey]?.let { if (it is JsonObject) onFound(it) }
-                for (value in element.values) {
-                    collectRenderers(value, targetKey, onFound)
-                }
+                for (value in element.values) collectRenderers(value, targetKey, onFound)
             }
-            is JsonArray -> {
-                for (item in element) {
-                    collectRenderers(item, targetKey, onFound)
-                }
-            }
+            is JsonArray -> for (item in element) collectRenderers(item, targetKey, onFound)
             else -> Unit
         }
     }
@@ -260,15 +286,9 @@ class InnerTubeClient {
         when (element) {
             is JsonObject -> {
                 element[key]?.jsonPrimitive?.contentOrNull?.let { return it }
-                for (v in element.values) {
-                    findStringByKey(v, key)?.let { return it }
-                }
+                for (v in element.values) findStringByKey(v, key)?.let { return it }
             }
-            is JsonArray -> {
-                for (item in element) {
-                    findStringByKey(item, key)?.let { return it }
-                }
-            }
+            is JsonArray -> for (item in element) findStringByKey(item, key)?.let { return it }
             else -> Unit
         }
         return null
@@ -295,15 +315,9 @@ class InnerTubeClient {
         when (element) {
             is JsonObject -> {
                 element["thumbnails"]?.let { if (it is JsonArray) return it }
-                for (v in element.values) {
-                    findThumbnailsArray(v)?.let { return it }
-                }
+                for (v in element.values) findThumbnailsArray(v)?.let { return it }
             }
-            is JsonArray -> {
-                for (item in element) {
-                    findThumbnailsArray(item)?.let { return it }
-                }
-            }
+            is JsonArray -> for (item in element) findThumbnailsArray(item)?.let { return it }
             else -> Unit
         }
         return null

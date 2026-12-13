@@ -45,6 +45,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.waveglass.player.data.model.Track
 import com.waveglass.player.data.model.TrackSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.waveglass.player.ui.components.TrackArtworkImage
 import com.waveglass.player.ui.components.VideoOrGradientBackground
 import com.waveglass.player.ui.theme.GlassCyan
 import com.waveglass.player.ui.theme.GlassRose
@@ -73,7 +77,11 @@ fun NowPlayingScreen(
 ) {
     val playerHazeState = remember { HazeState() }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+    ) {
         // 30-60s looping video clip or dynamic gradient background
         VideoOrGradientBackground(
             videoUrl = videoUrl,
@@ -87,7 +95,9 @@ fun NowPlayingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 44.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Top bar
@@ -142,16 +152,14 @@ fun NowPlayingScreen(
                         .liquidGlass(hazeState = playerHazeState, shape = RoundedCornerShape(30.dp), tintAlpha = 0.14f),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (track.artworkUrl != null) {
-                        AsyncImage(
-                            model = track.artworkUrl,
-                            contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(30.dp))
-                        )
-                    }
+                    TrackArtworkImage(
+                        trackId = track.id,
+                        artworkUrl = track.artworkUrl,
+                        contentDescription = track.title,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(30.dp))
+                    )
                 }
             } else {
                 Spacer(modifier = Modifier.weight(1f))

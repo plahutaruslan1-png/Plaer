@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import com.waveglass.player.ui.components.TrackArtworkImage
 import com.waveglass.player.data.model.Track
 import com.waveglass.player.data.model.TrackSource
 import dev.chrisbanes.haze.HazeState
@@ -47,17 +47,25 @@ fun Modifier.liquidGlass(
     hazeState: HazeState?,
     shape: Shape = RoundedCornerShape(24.dp),
     tintAlpha: Float = 0.14f,
-    blurRadius: Dp = 24.dp,
+    blurRadius: Dp = 26.dp,
     borderWidth: Dp = 1.dp
 ): Modifier {
     val specularBorder = Brush.linearGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.42f),
-            Color.White.copy(alpha = 0.10f),
-            Color.White.copy(alpha = 0.24f)
+            Color.White.copy(alpha = 0.50f),
+            Color.White.copy(alpha = 0.08f),
+            GlassCyan.copy(alpha = 0.22f),
+            Color.White.copy(alpha = 0.28f)
         )
     )
-    val base = this
+    val topSheen = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.13f),
+            Color.White.copy(alpha = 0.02f),
+            Color.Transparent
+        )
+    )
+    return this
         .clip(shape)
         .then(
             if (hazeState != null) {
@@ -65,7 +73,7 @@ fun Modifier.liquidGlass(
                     state = hazeState,
                     shape = shape,
                     style = HazeStyle(
-                        backgroundColor = Color(0xFF0D111C),
+                        backgroundColor = Color(0xFF0B0F1A),
                         tint = HazeTint(Color.White.copy(alpha = tintAlpha)),
                         blurRadius = blurRadius
                     )
@@ -74,8 +82,8 @@ fun Modifier.liquidGlass(
                 Modifier.background(Color.White.copy(alpha = tintAlpha))
             }
         )
+        .background(topSheen)
         .border(width = borderWidth, brush = specularBorder, shape = shape)
-    return base
 }
 
 @Composable
@@ -92,8 +100,8 @@ fun TrackRowItem(
             .fillMaxWidth()
             .liquidGlass(
                 hazeState = null,
-                shape = RoundedCornerShape(18.dp),
-                tintAlpha = if (isCurrent) 0.22f else 0.10f
+                shape = RoundedCornerShape(20.dp),
+                tintAlpha = if (isCurrent) 0.20f else 0.09f
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -101,24 +109,31 @@ fun TrackRowItem(
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(50.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center
         ) {
-            if (track.artworkUrl != null) {
-                AsyncImage(
-                    model = track.artworkUrl,
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.65f)
-                )
+            TrackArtworkImage(
+                trackId = track.id,
+                artworkUrl = track.artworkUrl,
+                contentDescription = track.title,
+                modifier = Modifier.matchParentSize()
+            )
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = GlassCyan,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
 
@@ -126,7 +141,7 @@ fun TrackRowItem(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = track.title,
@@ -136,21 +151,31 @@ fun TrackRowItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
                     text = track.artist,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = Color.White.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (track.source == TrackSource.LOCAL) {
-                    Text(
-                        text = "• Свой",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = GlassViolet
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(GlassViolet.copy(alpha = 0.22f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Свой",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GlassViolet
+                        )
+                    }
                 }
             }
         }

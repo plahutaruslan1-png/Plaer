@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +50,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.waveglass.player.data.model.Track
+import com.waveglass.player.ui.components.AmbientLiquidBackdrop
 import com.waveglass.player.ui.components.MiniPlayerPill
 import com.waveglass.player.ui.screens.EqualizerScreen
 import com.waveglass.player.ui.screens.LibraryScreen
@@ -68,11 +73,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        hideSystemNavBar()
         setContent {
             WaveGlassTheme {
                 WaveGlassRoot()
             }
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemNavBar()
+    }
+
+    private fun hideSystemNavBar() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.navigationBars())
     }
 }
 
@@ -89,6 +107,8 @@ fun WaveGlassRoot() {
     val positionMs by app.playerController.positionMs.collectAsState()
     val durationMs by app.playerController.durationMs.collectAsState()
     val isWaveMode by app.playerController.isWaveMode.collectAsState()
+    val isLoadingStream by app.playerController.isLoadingStream.collectAsState()
+    val errorMessage by app.playerController.errorMessage.collectAsState()
     val waveSettings by app.playerController.waveSettings.collectAsState()
     val eqProfile by app.equalizerEngine.profile.collectAsState()
     val downloadProgress by app.downloadManager.progressMap.collectAsState()
@@ -132,15 +152,10 @@ fun WaveGlassRoot() {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Ambient Liquid Glass backdrop (sibling layer for Haze)
-        Box(
+        // Live animated Liquid Glass backdrop (sibling layer for Haze)
+        AmbientLiquidBackdrop(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0xFF182B3A), Color(0xFF1A1432), DeepSpaceBg)
-                    )
-                )
                 .haze(state = rootHazeState)
         )
 
@@ -149,6 +164,9 @@ fun WaveGlassRoot() {
                 0 -> WaveHomeScreen(
                     waveSettings = waveSettings,
                     isWaveMode = isWaveMode,
+                    isLoadingStream = isLoadingStream,
+                    offlineCount = downloadedEntities.size,
+                    localCount = localTracks.size,
                     recentTracks = remember(recentEntities) { recentEntities.map { it.toDomain() } },
                     currentTrackId = currentTrack?.id,
                     downloadProgress = downloadProgress,
@@ -214,17 +232,43 @@ fun WaveGlassRoot() {
             }
         }
 
-        // Floating MiniPlayer Pill + Liquid Glass Bottom Navigation
+        // Top status / error banner
+        if (errorMessage != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 48.dp, start = 16.dp, end = 16.dp)
+                    .liquidGlass(hazeState = rootHazeState, shape = RoundedCornerShape(18.dp), tintAlpha = 0.28f)
+                    .clickable { app.playerController.clearError() }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = errorMessage ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFFB7185)
+                )
+            }
+        }
+
+        // Floating MiniPlayer Pill + Liquid Glass Bottom Navigation (auto-hides in NowPlaying / Equalizer)
+        AnimatedVisibility(
+            visible = !showNowPlaying && !showEqualizer,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp, vertical = 18.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             currentTrack?.let { track ->
+                val frac = if (durationMs > 0L) positionMs.toFloat() / durationMs.toFloat() else 0f
                 MiniPlayerPill(
                     track = track,
                     isPlaying = isPlaying,
+                    progressFraction = frac,
                     hazeState = rootHazeState,
                     onOpenPlayer = { showNowPlaying = true },
                     onTogglePlay = { app.playerController.togglePlayPause() },
@@ -248,9 +292,10 @@ fun WaveGlassRoot() {
                     val selected = selectedNavTab == idx
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (selected) GlassCyan.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable { selectedNavTab = idx }
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
@@ -267,6 +312,7 @@ fun WaveGlassRoot() {
                     }
                 }
             }
+        }
         }
 
         // Fullscreen NowPlaying Modal

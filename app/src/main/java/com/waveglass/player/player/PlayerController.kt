@@ -68,6 +68,11 @@ class PlayerController(
     private val _isLoadingStream = MutableStateFlow(false)
     val isLoadingStream: StateFlow<Boolean> = _isLoadingStream.asStateFlow()
 
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    fun clearError() { _errorMessage.value = null }
+
     init {
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, sessionToken).buildAsync()
@@ -108,6 +113,7 @@ class PlayerController(
                 playQueue(waveTracks, startIndex = 0, waveMode = true)
             } else {
                 _isLoadingStream.value = false
+                _errorMessage.value = "Не удалось загрузить треки для Волны. Проверьте интернет или добавьте локальные файлы."
             }
         }
     }
@@ -233,6 +239,8 @@ class PlayerController(
                     val withDuration = if (streams.durationMs > 0) mergedTrack.copy(durationMs = streams.durationMs) else mergedTrack
                     _currentTrack.value = withDuration
                     startExoPlayback(withDuration, Uri.parse(streams.audioUrl))
+                } else {
+                    _errorMessage.value = "Не удалось получить аудиопоток для «${mergedTrack.title}»"
                 }
             }
             _isLoadingStream.value = false

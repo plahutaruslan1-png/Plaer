@@ -37,6 +37,7 @@ class PlayerController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var mediaController: MediaController? = null
     private var pendingPlayback: Pair<Track, Uri>? = null
+    private var hasRetriedCurrent: Boolean = false
     private var progressJob: Job? = null
     private var prefetchJob: Job? = null
 
@@ -86,8 +87,15 @@ class PlayerController(
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
-                        _errorMessage.value = "Ошибка плеера: ${error.errorCodeName} (${error.cause?.message ?: error.message})"
-                        _isLoadingStream.value = false
+                        val track = _currentTrack.value
+                        val videoId = track?.youtubeVideoId
+                        if (track != null && videoId != null && !hasRetriedCurrent) {
+                            hasRetriedCurrent = true
+                            retryWithFallback(track, videoId)
+                        } else {
+                            _errorMessage.value = "Ошибка плеера: ${error.errorCodeName} (${error.cause?.message ?: error.message})"
+                            _isLoadingStream.value = false
+                        }
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -197,6 +205,7 @@ class PlayerController(
     }
 
     private fun loadAndPlayTrack(track: Track) {
+        hasRetriedCurrent = false
         scope.launch {
             _isLoadingStream.value = true
             val dbTrack = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -279,6 +288,20 @@ class PlayerController(
         mc.setMediaItem(item)
         mc.prepare()
         mc.play()
+    }
+
+    private fun retryWithFallback(track: Track, videoId: String) {
+        scope.launch {
+            _isLoadingStream.value = true
+            val fallback = innerTubeClient.getFallbackStreamUrls(videoId)
+            if (fallback != null) {
+                _currentVideoUrl.value = fallback.videoOnlyUrl
+                startExoPlayback(track, Uri.parse(fallback.audioUrl))
+            } else {
+                _errorMessage.value = "Поток вернул 403, резервные источники тоже не ответили"
+            }
+            _isLoadingStream.value = false
+        }
     }
 
     private fun prefetchNextTracks() {

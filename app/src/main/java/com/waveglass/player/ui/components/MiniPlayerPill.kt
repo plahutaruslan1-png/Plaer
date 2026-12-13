@@ -1,7 +1,7 @@
 package com.waveglass.player.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -23,20 +22,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.waveglass.player.data.model.Track
 import com.waveglass.player.ui.theme.GlassCyan
 import com.waveglass.player.ui.theme.GlassViolet
 import com.waveglass.player.ui.theme.liquidGlass
+import com.waveglass.player.ui.theme.liquidGlassButton
 import dev.chrisbanes.haze.HazeState
 
 @Composable
@@ -48,13 +53,33 @@ fun MiniPlayerPill(
     onOpenPlayer: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
+    onPrevious: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
+    var dragX by remember(track.id) { mutableFloatStateOf(0f) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .liquidGlass(hazeState = hazeState, shape = RoundedCornerShape(26.dp), tintAlpha = 0.22f)
-            .clickable(onClick = onOpenPlayer)
+            .liquidGlass(hazeState = hazeState, shape = RoundedCornerShape(28.dp), tintAlpha = 0.22f)
+            .liquidGlassButton(onClick = onOpenPlayer)
+            .pointerInput(track.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (dragX < -90f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onNext()
+                        } else if (dragX > 90f && onPrevious != null) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onPrevious()
+                        }
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f },
+                    onHorizontalDrag = { _, amount -> dragX += amount }
+                )
+            }
     ) {
         Row(
             modifier = Modifier
@@ -91,14 +116,20 @@ fun MiniPlayerPill(
                 )
             }
 
-            IconButton(onClick = onTogglePlay) {
+            IconButton(onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onTogglePlay()
+            }) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = "Play/Pause",
                     tint = GlassCyan
                 )
             }
-            IconButton(onClick = onNext) {
+            IconButton(onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onNext()
+            }) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = "Next",
@@ -111,15 +142,15 @@ fun MiniPlayerPill(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .height(2.dp)
+                .padding(horizontal = 20.dp)
+                .height(2.5.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.12f))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                    .height(2.dp)
+                    .height(2.5.dp)
                     .background(Brush.horizontalGradient(listOf(GlassCyan, GlassViolet)))
             )
         }

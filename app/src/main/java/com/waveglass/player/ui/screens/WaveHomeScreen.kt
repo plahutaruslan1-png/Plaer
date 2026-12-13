@@ -1,10 +1,5 @@
 package com.waveglass.player.ui.screens
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,24 +9,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,11 +32,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -52,6 +45,7 @@ import com.waveglass.player.data.model.Track
 import com.waveglass.player.data.model.WaveMood
 import com.waveglass.player.data.model.WaveNovelty
 import com.waveglass.player.data.model.WaveSettings
+import com.waveglass.player.ui.components.WaveBlobCanvas
 import com.waveglass.player.ui.theme.GlassCyan
 import com.waveglass.player.ui.theme.GlassViolet
 import com.waveglass.player.ui.theme.TrackRowItem
@@ -63,7 +57,9 @@ import dev.chrisbanes.haze.HazeState
 fun WaveHomeScreen(
     waveSettings: WaveSettings,
     isWaveMode: Boolean,
+    isPlaying: Boolean,
     isLoadingStream: Boolean,
+    currentTrackLabel: String?,
     offlineCount: Int,
     localCount: Int,
     recentTracks: List<Track>,
@@ -71,22 +67,18 @@ fun WaveHomeScreen(
     downloadProgress: Map<String, Float>,
     hazeState: HazeState,
     onUpdateSettings: (WaveSettings) -> Unit,
-    onStartWave: () -> Unit,
+    onToggleWavePlay: () -> Unit,
     onPlayTrack: (Track) -> Unit,
     onDownloadTrack: (Track) -> Unit,
-    onOpenEqualizer: () -> Unit
+    onOpenEqualizer: () -> Unit,
+    onArtistClick: (String) -> Unit,
+    onAddToPlaylist: (Track) -> Unit
 ) {
-    val pulseTransition = rememberInfiniteTransition(label = "wavePulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
-        label = "pulseScale"
-    )
+    var showWaveTweaks by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 54.dp, bottom = 170.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 170.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -97,136 +89,104 @@ fun WaveHomeScreen(
             ) {
                 Column {
                     Text(
+                        text = "ДЛЯ ТЕБЯ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = GlassCyan.copy(alpha = 0.85f),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
                         text = "WaveGlass",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White
                     )
-                    Text(
-                        text = "YouTube база • Свои треки • Liquid Glass",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.65f)
-                    )
                 }
-                IconButton(
-                    onClick = onOpenEqualizer,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .liquidGlass(hazeState = hazeState, shape = CircleShape, tintAlpha = 0.18f)
-                ) {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = "Эквалайзер", tint = GlassCyan)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IconButton(
+                        onClick = { showWaveTweaks = !showWaveTweaks },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .liquidGlass(hazeState = hazeState, shape = CircleShape, tintAlpha = 0.16f)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Tune,
+                            contentDescription = "Настроить волну",
+                            tint = if (showWaveTweaks) GlassCyan else Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenEqualizer,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .liquidGlass(hazeState = hazeState, shape = CircleShape, tintAlpha = 0.16f)
+                    ) {
+                        Icon(Icons.Rounded.GraphicEq, contentDescription = "Эквалайзер", tint = GlassCyan)
+                    }
                 }
             }
         }
 
+        // Yandex Music–style Interactive Mathematical Wave Blob
         item {
-            Box(
+            WaveBlobCanvas(
+                mood = waveSettings.mood,
+                isPlaying = isPlaying,
+                isWaveMode = isWaveMode,
+                isLoading = isLoadingStream,
+                currentTrackLabel = currentTrackLabel,
+                onToggleWave = onToggleWavePlay,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlass(hazeState = hazeState, shape = RoundedCornerShape(30.dp), tintAlpha = 0.16f)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                GlassCyan.copy(alpha = 0.16f),
-                                GlassViolet.copy(alpha = 0.20f)
-                            )
-                        )
-                    )
-                    .padding(20.dp)
+                    .height(310.dp)
+            )
+        }
+
+        // Mood selector pills directly below the blob
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = GlassCyan,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Моя волна",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                            Text(
-                                text = if (isWaveMode) "Живой поток под твой вкус" else "Нажми Play — подберём микс",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.78f)
+                WaveMood.entries.forEach { mood ->
+                    val selected = waveSettings.mood == mood
+                    Box(
+                        modifier = Modifier
+                            .liquidGlass(
+                                hazeState = hazeState,
+                                shape = CircleShape,
+                                tintAlpha = if (selected) 0.26f else 0.11f
                             )
-                        }
-
-                        Box(contentAlignment = Alignment.Center) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .scale(pulseScale)
-                                    .clip(CircleShape)
-                                    .background(GlassCyan.copy(alpha = 0.18f))
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(GlassCyan, GlassViolet)))
-                                    .liquidGlassButton(enabled = !isLoadingStream, onClick = onStartWave),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isLoadingStream) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(26.dp),
-                                        color = Color(0xFF041414),
-                                        strokeWidth = 3.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.PlayArrow,
-                                        contentDescription = "Запустить волну",
-                                        tint = Color(0xFF041414),
-                                        modifier = Modifier.size(34.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .liquidGlassButton(onClick = { onUpdateSettings(waveSettings.copy(mood = mood)) })
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
-                        WaveMood.entries.forEach { mood ->
-                            val selected = waveSettings.mood == mood
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        if (selected) GlassCyan.copy(alpha = 0.28f)
-                                        else Color.White.copy(alpha = 0.08f)
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (selected) GlassCyan.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f),
-                                        shape = RoundedCornerShape(16.dp)
-                                    )
-                                    .clickable { onUpdateSettings(waveSettings.copy(mood = mood)) }
-                                    .padding(horizontal = 13.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = mood.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) GlassCyan else Color.White.copy(alpha = 0.85f)
-                                )
-                            }
-                        }
+                        Text(
+                            text = mood.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) GlassCyan else Color.White.copy(alpha = 0.85f)
+                        )
                     }
+                }
+            }
+        }
 
+        // Optional expandable Wave tweaks (Novelty + Local mix)
+        if (showWaveTweaks) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(hazeState = hazeState, shape = RoundedCornerShape(24.dp), tintAlpha = 0.15f)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Настройка потока",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         WaveNovelty.entries.forEach { novelty ->
                             val selected = waveSettings.novelty == novelty
@@ -239,16 +199,16 @@ fun WaveHomeScreen(
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = if (selected) GlassViolet.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f),
+                                        color = if (selected) GlassViolet.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.10f),
                                         shape = RoundedCornerShape(14.dp)
                                     )
                                     .clickable { onUpdateSettings(waveSettings.copy(novelty = novelty)) }
-                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
                                 Text(
                                     text = novelty.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f)
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.74f)
                                 )
                             }
                         }
@@ -260,7 +220,7 @@ fun WaveHomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Подмешивать свои треки с телефона",
+                            text = "Подмешивать треки с телефона",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.85f)
                         )
@@ -329,7 +289,9 @@ fun WaveHomeScreen(
                     downloadProgress = downloadProgress[track.id],
                     hazeState = null,
                     onClick = { onPlayTrack(track) },
-                    onDownloadClick = { onDownloadTrack(track) }
+                    onDownloadClick = { onDownloadTrack(track) },
+                    onArtistClick = onArtistClick,
+                    onAddToPlaylist = { onAddToPlaylist(track) }
                 )
             }
         }

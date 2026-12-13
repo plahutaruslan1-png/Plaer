@@ -6,6 +6,7 @@ import com.waveglass.player.data.download.OfflineDownloadManager
 import com.waveglass.player.data.local.LocalMediaScanner
 import com.waveglass.player.data.local.WaveDatabase
 import com.waveglass.player.data.wave.MyWaveEngine
+import com.waveglass.player.data.lyrics.LyricsRepository
 import com.waveglass.player.data.youtube.InnerTubeClient
 import com.waveglass.player.player.EqualizerEngine
 import com.waveglass.player.player.PlayerController
@@ -17,6 +18,8 @@ class WaveGlassApp : Application() {
     lateinit var database: WaveDatabase
         private set
     lateinit var innerTubeClient: InnerTubeClient
+        private set
+    lateinit var lyricsRepository: LyricsRepository
         private set
     lateinit var localMediaScanner: LocalMediaScanner
         private set
@@ -44,6 +47,7 @@ class WaveGlassApp : Application() {
 
         database = WaveDatabase.getInstance(this)
         innerTubeClient = InnerTubeClient()
+        lyricsRepository = LyricsRepository()
         localMediaScanner = LocalMediaScanner(this)
         downloadManager = OfflineDownloadManager(this, database.trackDao(), innerTubeClient)
         myWaveEngine = MyWaveEngine(database.trackDao(), innerTubeClient, localMediaScanner)

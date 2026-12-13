@@ -1,6 +1,12 @@
 package com.waveglass.player.data.youtube
 
+import com.waveglass.player.data.model.AlbumSummary
+import com.waveglass.player.data.model.ArtistProfile
+import com.waveglass.player.data.model.ArtistSummary
 import com.waveglass.player.data.model.Track
+import com.waveglass.player.data.model.AlbumSummary
+import com.waveglass.player.data.model.ArtistProfile
+import com.waveglass.player.data.model.ArtistSummary
 import com.waveglass.player.data.model.TrackSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,7 +70,42 @@ class InnerTubeClient {
 
     private data class CachedEntry(val streams: ResolvedStreams, val timestampMs: Long)
     private val streamCache = ConcurrentHashMap<String, CachedEntry>()
-    private val cacheTtlMs = 90 * 60 * 1000L
+    private val cacheTtlMs = 25 * 60 * 1000L
+
+    fun invalidateCache(videoId: String) {
+        streamCache.remove(videoId)
+    }
+
+    suspend fun getFallbackStreamUrls(videoId: String): ResolvedStreams? = withContext(Dispatchers.IO) {
+        streamCache.remove(videoId)
+        val vd = ensureVisitorData()
+        val vrUa = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip"
+        fetchInnerTubePlayer(
+            videoId = videoId,
+            endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            clientName = "ANDROID_VR",
+            clientVersion = "1.60.19",
+            userAgent = vrUa,
+            visitorData = vd,
+            extraClientFields = {
+                put("deviceMake", "Oculus")
+                put("deviceModel", "Quest 3")
+                put("androidSdkVersion", 32)
+                put("osName", "Android")
+                put("osVersion", "12L")
+            }
+        )?.let {
+            streamCache[videoId] = CachedEntry(it, System.currentTimeMillis())
+            activeStreamUserAgent = it.userAgent
+            return@withContext it
+        }
+        fetchFromPiped(videoId)?.let {
+            streamCache[videoId] = CachedEntry(it, System.currentTimeMillis())
+            activeStreamUserAgent = it.userAgent
+            return@withContext it
+        }
+        null
+    }
 
     suspend fun prefetchStream(videoId: String) {
         val existing = streamCache[videoId]
@@ -146,6 +187,99 @@ class InnerTubeClient {
                 parseSearchOrShelfTracks(json.parseToJsonElement(raw))
             }
         }.getOrElse { emptyList() }
+    }
+
+    suspend fun searchArtists(query: String): List<ArtistSummary> = withContext(Dispatchers.IO) {
+        ensureVisitorData()
+        val body = buildJsonObject {
+            put("context", webRemixContext())
+            put("query", query)
+            put("params", "EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D") // Artists filter
+        }.toString().toRequestBody(mediaTypeJson)
+
+        val req = Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+            .post(body)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .header("Origin", "https://music.youtube.com")
+            .build()
+
+        runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: return@withContext emptyList()
+                val root = json.parseToJsonElement(raw)
+                val artists = mutableListOf<ArtistSummary>()
+                collectRenderers(root, "musicResponsiveListItemRenderer") { renderer ->
+                    val browseId = findStringByKey(renderer["navigationEndpoint"], "browseId")
+                        ?: return@collectRenderers
+                    if (!browseId.startsWith("UC")) return@collectRenderers
+                    val flexColumns = renderer["flexColumns"]?.jsonArray ?: return@collectRenderers
+                    val name = extractRunsText(flexColumns.getOrNull(0)) ?: return@collectRenderers
+                    val sub = extractRunsText(flexColumns.getOrNull(1)) ?: "Исполнитель"
+                    val thumb = extractBestThumbnail(renderer["thumbnail"])
+                    artists.add(ArtistSummary(browseId = browseId, name = name, subtitle = sub, thumbnailUrl = thumb))
+                }
+                artists.distinctBy { it.browseId }
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    suspend fun getArtistProfile(artist: ArtistSummary): ArtistProfile = withContext(Dispatchers.IO) {
+        ensureVisitorData()
+        val body = buildJsonObject {
+            put("context", webRemixContext())
+            put("browseId", artist.browseId)
+        }.toString().toRequestBody(mediaTypeJson)
+
+        val req = Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .post(body)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .header("Origin", "https://music.youtube.com")
+            .build()
+
+        val parsed = runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: return@use null
+                val root = json.parseToJsonElement(raw).jsonObject
+                val header = root["header"]?.jsonObject?.get("musicImmersiveHeaderRenderer")?.jsonObject
+                    ?: root["header"]?.jsonObject?.get("musicVisualHeaderRenderer")?.jsonObject
+                val name = extractRunsText(header?.get("title")) ?: artist.name
+                val desc = extractRunsText(header?.get("description"))
+                val sub = extractRunsText(header?.get("subscriptionButton")?.jsonObject?.get("subscribeButtonRenderer")?.jsonObject?.get("subscriberCountText"))
+                    ?: artist.subtitle
+                val thumb = extractBestThumbnail(header?.get("thumbnail"))
+                    ?: artist.thumbnailUrl
+
+                val tracks = parseSearchOrShelfTracks(root)
+                val albums = mutableListOf<AlbumSummary>()
+                collectRenderers(root, "musicTwoRowItemRenderer") { item ->
+                    val bId = findStringByKey(item["navigationEndpoint"], "browseId") ?: return@collectRenderers
+                    if (!bId.startsWith("MPREb")) return@collectRenderers
+                    val title = extractRunsText(item["title"]) ?: return@collectRenderers
+                    val aSub = extractRunsText(item["subtitle"]) ?: ""
+                    val aThumb = extractBestThumbnail(item["thumbnailRenderer"])
+                    albums.add(AlbumSummary(browseId = bId, title = title, subtitle = aSub, thumbnailUrl = aThumb))
+                }
+
+                ArtistProfile(
+                    browseId = artist.browseId,
+                    name = name,
+                    subtitle = sub,
+                    description = desc,
+                    thumbnailUrl = thumb?.replace("w544-h544", "w800-h800"),
+                    topTracks = tracks,
+                    albums = albums.distinctBy { it.browseId }
+                )
+            }
+        }.getOrNull()
+
+        if (parsed != null && parsed.topTracks.isNotEmpty()) return@withContext parsed
+
+        // Ensure topTracks is populated even if browse layout changes
+        val fallbackTracks = searchSongs(artist.name)
+        (parsed ?: ArtistProfile(browseId = artist.browseId, name = artist.name, subtitle = artist.subtitle, thumbnailUrl = artist.thumbnailUrl))
+            .copy(topTracks = fallbackTracks)
     }
 
     suspend fun getRadioQueue(seedVideoId: String): List<Track> = withContext(Dispatchers.IO) {

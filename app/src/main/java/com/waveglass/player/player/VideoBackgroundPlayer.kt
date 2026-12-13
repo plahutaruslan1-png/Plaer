@@ -7,27 +7,30 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import kotlin.math.abs
 
 /**
- * Lightweight muted ExoPlayer that loops a 45-second segment (30-60s window)
- * of the track's music video behind the Now Playing Liquid Glass screen.
+ * Muted ExoPlayer that plays the full music video in sync with the audio playback position.
  */
 class VideoBackgroundPlayer(context: Context) {
 
     val player: ExoPlayer = ExoPlayer.Builder(context).build().apply {
         volume = 0f
-        repeatMode = Player.REPEAT_MODE_ONE
+        repeatMode = Player.REPEAT_MODE_OFF
         playWhenReady = true
     }
 
-    private val dataSourceFactory = DefaultDataSource.Factory(context)
+    private val httpFactory = DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(true)
+        .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+    private val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
     private var loadedSource: String? = null
 
     @OptIn(UnstableApi::class)
-    fun loadClip(videoUrlOrPath: String?, trackDurationMs: Long = 0L) {
+    fun loadFullVideo(videoUrlOrPath: String?, initialPositionMs: Long = 0L) {
         if (videoUrlOrPath.isNullOrBlank()) {
             loadedSource = null
             player.stop()
@@ -43,22 +46,20 @@ class VideoBackgroundPlayer(context: Context) {
         val mediaItem = MediaItem.fromUri(Uri.parse(videoUrlOrPath))
         val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
 
-        // Pick a 45-second highlight clip (skipping typical 20-25s intro if track is long enough)
-        val startUs = if (trackDurationMs > 90_000L) 25_000_000L else 0L
-        val endUs = startUs + 45_000_000L
-
-        val clipped = ClippingMediaSource(
-            mediaSource,
-            startUs,
-            endUs,
-            true,
-            false,
-            false
-        )
-
-        player.setMediaSource(clipped)
+        player.setMediaSource(mediaSource)
         player.prepare()
+        if (initialPositionMs > 0L) {
+            player.seekTo(initialPositionMs)
+        }
         player.play()
+    }
+
+    fun syncToAudioPosition(audioPositionMs: Long) {
+        if (loadedSource == null) return
+        val diff = abs(player.currentPosition - audioPositionMs)
+        if (diff > 900L) {
+            player.seekTo(audioPositionMs.coerceAtLeast(0L))
+        }
     }
 
     fun setPaused(paused: Boolean) {

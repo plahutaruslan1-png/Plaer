@@ -59,7 +59,7 @@ fun VideoOrGradientBackground(
     trackId: String,
     artworkUrl: String?,
     videoUrl: String?,
-    trackDurationMs: Long,
+    audioPositionMs: Long,
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -71,8 +71,12 @@ fun VideoOrGradientBackground(
         palette = extractCoverPalette(context, trackId, artworkUrl)
     }
 
-    LaunchedEffect(videoUrl, trackDurationMs) {
-        videoPlayer.loadClip(videoUrl, trackDurationMs)
+    LaunchedEffect(videoUrl) {
+        videoPlayer.loadFullVideo(videoUrl, audioPositionMs)
+    }
+
+    LaunchedEffect(audioPositionMs) {
+        videoPlayer.syncToAudioPosition(audioPositionMs)
     }
 
     LaunchedEffect(isPlaying) {

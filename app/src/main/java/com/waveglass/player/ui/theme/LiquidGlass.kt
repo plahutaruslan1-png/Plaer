@@ -27,8 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.waveglass.player.ui.components.ClickableArtistNames
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,11 +46,11 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,42 +67,50 @@ import kotlin.math.sin
 
 fun Modifier.liquidGlass(
     hazeState: HazeState?,
-    shape: Shape = RoundedCornerShape(24.dp),
-    tintAlpha: Float = 0.14f,
-    blurRadius: Dp = 26.dp,
+    shape: Shape = RoundedCornerShape(26.dp),
+    tintAlpha: Float = 0.13f,
+    blurRadius: Dp = 30.dp,
     borderWidth: Dp = 1.dp
 ): Modifier = composed {
     val shimmer = if (hazeState != null) {
-        val transition = rememberInfiniteTransition(label = "glassSpecular")
+        val transition = rememberInfiniteTransition(label = "appleGlassSpecular")
         val angle by transition.animateFloat(
             initialValue = 0f,
             targetValue = (2f * Math.PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Restart),
             label = "specularAngle"
         )
         angle
-    } else 0.7f
+    } else 0.78f
 
+    // Apple-style refractive rim: crisp top-left white catchlight + soft bottom-right cyan/violet bounce
     val specularBorder = Brush.linearGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.62f),
-            Color.White.copy(alpha = 0.08f),
+            Color.White.copy(alpha = 0.72f),
+            Color.White.copy(alpha = 0.14f),
             GlassCyan.copy(alpha = 0.28f),
-            Color.White.copy(alpha = 0.35f)
+            GlassViolet.copy(alpha = 0.24f),
+            Color.White.copy(alpha = 0.36f)
         ),
-        start = Offset(180f * cos(shimmer), 180f * sin(shimmer)),
-        end = Offset(420f + 180f * cos(shimmer + 3.14f), 420f + 180f * sin(shimmer + 3.14f))
+        start = Offset(220f * cos(shimmer), 220f * sin(shimmer)),
+        end = Offset(480f + 220f * cos(shimmer + 3.14f), 480f + 220f * sin(shimmer + 3.14f))
     )
 
-    val topSheen = Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.16f),
-            Color.White.copy(alpha = 0.03f),
-            Color.Transparent
-        )
+    // Lens-like internal vertical gradient (bright top highlight -> clear glass center -> subtle depth)
+    val lensSheen = Brush.verticalGradient(
+        0.0f to Color.White.copy(alpha = 0.19f),
+        0.28f to Color.White.copy(alpha = 0.04f),
+        0.85f to Color.Transparent,
+        1.0f to Color.White.copy(alpha = 0.06f)
     )
 
     this
+        .shadow(
+            elevation = if (hazeState != null) 14.dp else 4.dp,
+            shape = shape,
+            ambientColor = Color.Black.copy(alpha = 0.45f),
+            spotColor = GlassCyan.copy(alpha = 0.14f)
+        )
         .clip(shape)
         .then(
             if (hazeState != null) {
@@ -107,7 +118,7 @@ fun Modifier.liquidGlass(
                     state = hazeState,
                     shape = shape,
                     style = HazeStyle(
-                        backgroundColor = Color(0xFF0B0F1A),
+                        backgroundColor = Color(0xFF0A0D16),
                         tint = HazeTint(Color.White.copy(alpha = tintAlpha)),
                         blurRadius = blurRadius
                     )
@@ -116,23 +127,25 @@ fun Modifier.liquidGlass(
                 Modifier.background(Color.White.copy(alpha = tintAlpha))
             }
         )
-        .background(topSheen)
+        .background(lensSheen)
         .border(width = borderWidth, brush = specularBorder, shape = shape)
 }
 
 /**
- * Apple-style Liquid Glass interactive button modifier:
- * spring-bounces on press and flashes a radial specular reflection across the glass surface.
+ * Apple Liquid Glass interactive button modifier:
+ * spring-bounces on press and flashes a luminous radial specular highlight.
  */
 fun Modifier.liquidGlassButton(
     onClick: () -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    haptic: Boolean = true
 ): Modifier = composed {
+    val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.91f else 1f,
+        targetValue = if (isPressed) 0.92f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -140,8 +153,8 @@ fun Modifier.liquidGlassButton(
         label = "glassButtonScale"
     )
     val reflexAlpha by animateFloatAsState(
-        targetValue = if (isPressed) 0.36f else 0f,
-        animationSpec = tween(durationMillis = if (isPressed) 70 else 280),
+        targetValue = if (isPressed) 0.42f else 0f,
+        animationSpec = tween(durationMillis = if (isPressed) 65 else 260),
         label = "glassButtonReflex"
     )
 
@@ -157,8 +170,8 @@ fun Modifier.liquidGlassButton(
                             GlassCyan.copy(alpha = reflexAlpha * 0.45f),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.35f, size.height * 0.30f),
-                        radius = size.maxDimension * 0.85f
+                        center = Offset(size.width * 0.35f, size.height * 0.28f),
+                        radius = size.maxDimension * 0.9f
                     )
                 )
             }
@@ -167,7 +180,12 @@ fun Modifier.liquidGlassButton(
             interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
-            onClick = onClick
+            onClick = {
+                if (haptic) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                onClick()
+            }
         )
 }
 
@@ -178,15 +196,17 @@ fun TrackRowItem(
     downloadProgress: Float?,
     hazeState: HazeState?,
     onClick: () -> Unit,
-    onDownloadClick: (() -> Unit)? = null
+    onDownloadClick: (() -> Unit)? = null,
+    onArtistClick: ((String) -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlass(
                 hazeState = null,
-                shape = RoundedCornerShape(20.dp),
-                tintAlpha = if (isCurrent) 0.20f else 0.09f
+                shape = RoundedCornerShape(22.dp),
+                tintAlpha = if (isCurrent) 0.18f else 0.08f
             )
             .liquidGlassButton(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -240,14 +260,24 @@ fun TrackRowItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = track.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
+                if (onArtistClick != null) {
+                    ClickableArtistNames(
+                        rawArtist = track.artist,
+                        onArtistClick = onArtistClick,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                } else {
+                    Text(
+                        text = track.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
                 if (track.source == TrackSource.LOCAL) {
                     Box(
                         modifier = Modifier
@@ -262,6 +292,17 @@ fun TrackRowItem(
                         )
                     }
                 }
+            }
+        }
+
+        if (onAddToPlaylist != null) {
+            IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.PlaylistAdd,
+                    contentDescription = "В плейлист",
+                    tint = Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 

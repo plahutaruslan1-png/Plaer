@@ -14,6 +14,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
@@ -48,6 +49,8 @@ class InnerTubeClient {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val mediaTypeJson = "application/json; charset=utf-8".toMediaType()
+    var lastError: String? = null
+        private set
 
     private fun webRemixContext() = buildJsonObject {
         putJsonObject("client") {
@@ -62,7 +65,6 @@ class InnerTubeClient {
         val ytMusicResults = searchViaWebRemix(query)
         if (ytMusicResults.isNotEmpty()) return@withContext ytMusicResults
 
-        // Fallback to NewPipe YouTube Search if WEB_REMIX returns empty
         runCatching {
             val extractor = ServiceList.YouTube.getSearchExtractor(query)
             extractor.fetchPage()
@@ -130,8 +132,26 @@ class InnerTubeClient {
     }
 
     suspend fun getStreamUrls(videoId: String): ResolvedStreams? = withContext(Dispatchers.IO) {
-        // Primary: NewPipeExtractor (handles signature deobfuscation & n-parameter throttling)
-        val newPipeResult = runCatching {
+        lastError = null
+
+        // 1. ANDROID_VR client (returns direct unencrypted URLs without PoToken)
+        fetchInnerTubePlayer(
+            videoId = videoId,
+            endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            clientName = "ANDROID_VR",
+            clientVersion = "1.60.19",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip",
+            extraClientFields = {
+                put("deviceMake", "Oculus")
+                put("deviceModel", "Quest 3")
+                put("androidSdkVersion", 32)
+                put("osName", "Android")
+                put("osVersion", "12L")
+            }
+        )?.let { return@withContext it }
+
+        // 2. NewPipeExtractor
+        val newPipeRes = runCatching {
             val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
             val audioUrl = info.audioStreams
                 .filter { !it.content.isNullOrBlank() }
@@ -149,39 +169,77 @@ class InnerTubeClient {
                 videoOnlyUrl = videoUrl,
                 durationMs = (info.duration.coerceAtLeast(0L)) * 1000L
             )
-        }.getOrNull()
+        }.onFailure { lastError = "NewPipe: ${it.message}" }.getOrNull()
 
-        if (newPipeResult != null) return@withContext newPipeResult
+        if (newPipeRes != null) return@withContext newPipeRes
 
-        // Secondary fallback: direct ANDROID_MUSIC player endpoint
-        fetchDirectAndroidMusic(videoId)
+        // 3. IOS client fallback
+        fetchInnerTubePlayer(
+            videoId = videoId,
+            endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            clientName = "IOS",
+            clientVersion = "19.45.4",
+            userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)",
+            extraClientFields = {
+                put("deviceMake", "Apple")
+                put("deviceModel", "iPhone16,2")
+                put("osName", "iPhone")
+                put("osVersion", "18.1.0.22B83")
+            }
+        )?.let { return@withContext it }
+
+        // 4. Piped public API fallback
+        fetchFromPiped(videoId)?.let { return@withContext it }
+
+        if (lastError == null) {
+            lastError = "Не удалось получить аудиопоток (все 4 источника не ответили)"
+        }
+        null
     }
 
-    private fun fetchDirectAndroidMusic(videoId: String): ResolvedStreams? {
+    private fun fetchInnerTubePlayer(
+        videoId: String,
+        endpoint: String,
+        clientName: String,
+        clientVersion: String,
+        userAgent: String,
+        extraClientFields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit
+    ): ResolvedStreams? {
         val body = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") {
-                    put("clientName", "ANDROID_MUSIC")
-                    put("clientVersion", "7.29.52")
-                    put("androidSdkVersion", 34)
+                    put("clientName", clientName)
+                    put("clientVersion", clientVersion)
                     put("hl", "ru")
                     put("gl", "KZ")
+                    extraClientFields()
                 }
             }
             put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
         }.toString().toRequestBody(mediaTypeJson)
 
         val req = Request.Builder()
-            .url("https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .url(endpoint)
             .post(body)
-            .header("User-Agent", "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14)")
+            .header("User-Agent", userAgent)
             .build()
 
         return runCatching {
             httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    lastError = "$clientName HTTP ${resp.code}"
+                    return null
+                }
                 val raw = resp.body?.string() ?: return null
                 val root = json.parseToJsonElement(raw).jsonObject
-                val streamingData = root["streamingData"]?.jsonObject ?: return null
+                val status = root["playabilityStatus"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull
+                val streamingData = root["streamingData"]?.jsonObject
+                if (streamingData == null) {
+                    lastError = "$clientName status=$status"
+                    return null
+                }
                 val adaptive = streamingData["adaptiveFormats"]?.jsonArray ?: JsonArray(emptyList())
 
                 var bestAudioUrl: String? = null
@@ -211,7 +269,44 @@ class InnerTubeClient {
                 }
                 bestAudioUrl?.let { ResolvedStreams(it, bestVideoUrl, durationMs) }
             }
-        }.getOrNull()
+        }.onFailure { lastError = "$clientName: ${it.message}" }.getOrNull()
+    }
+
+    private fun fetchFromPiped(videoId: String): ResolvedStreams? {
+        val instances = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.adminforge.de"
+        )
+        for (base in instances) {
+            val res = runCatching {
+                val req = Request.Builder()
+                    .url("$base/streams/$videoId")
+                    .header("User-Agent", "WaveGlassPlayer/1.0")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    val raw = resp.body?.string() ?: return@runCatching null
+                    val root = json.parseToJsonElement(raw).jsonObject
+                    val durSec = root["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+                    val audioUrl = root["audioStreams"]?.jsonArray
+                        ?.mapNotNull { it.jsonObject }
+                        ?.maxByOrNull { it["bitrate"]?.jsonPrimitive?.intOrNull ?: 0 }
+                        ?.get("url")?.jsonPrimitive?.contentOrNull
+                        ?: return@runCatching null
+                    val videoUrl = root["videoStreams"]?.jsonArray
+                        ?.mapNotNull { it.jsonObject }
+                        ?.firstOrNull {
+                            val vOnly = it["videoOnly"]?.jsonPrimitive?.contentOrNull == "true"
+                            val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull ?: ""
+                            vOnly && mime.contains("mp4")
+                        }?.get("url")?.jsonPrimitive?.contentOrNull
+
+                    ResolvedStreams(audioUrl, videoUrl, durSec * 1000L)
+                }
+            }.getOrNull()
+            if (res != null) return res
+        }
+        return null
     }
 
     private fun extractVideoId(url: String?): String? {

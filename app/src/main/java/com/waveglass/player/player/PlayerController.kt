@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -81,6 +82,11 @@ class PlayerController(
                 addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _isPlaying.value = isPlaying
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        _errorMessage.value = "Ошибка плеера: ${error.errorCodeName} (${error.cause?.message ?: error.message})"
+                        _isLoadingStream.value = false
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -240,7 +246,7 @@ class PlayerController(
                     _currentTrack.value = withDuration
                     startExoPlayback(withDuration, Uri.parse(streams.audioUrl))
                 } else {
-                    _errorMessage.value = "Не удалось получить аудиопоток для «${mergedTrack.title}»"
+                    _errorMessage.value = "Нет аудио для «${mergedTrack.title}»: ${innerTubeClient.lastError ?: "поток недоступен"}"
                 }
             }
             _isLoadingStream.value = false

@@ -163,9 +163,39 @@ class InnerTubeClient {
 
     suspend fun getStreamUrls(videoId: String): ResolvedStreams? = withContext(Dispatchers.IO) {
         lastError = null
+        val errors = mutableListOf<String>()
+
+        // 1. Primary: NewPipeExtractor v0.27.1 (includes 2026 reload/n-sig/client fixes)
+        val newPipeRes = runCatching {
+            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+            val audioUrl = info.audioStreams
+                .filter { !it.content.isNullOrBlank() }
+                .maxByOrNull { it.averageBitrate }
+                ?.content
+                ?: info.videoStreams.firstOrNull { !it.content.isNullOrBlank() }?.content
+                ?: return@runCatching null
+
+            val videoUrl = info.videoOnlyStreams
+                .filter { !it.content.isNullOrBlank() && (it.format?.mimeType?.contains("mp4") == true) }
+                .minByOrNull { abs(it.height - 480) }
+                ?.content
+
+            ResolvedStreams(
+                audioUrl = audioUrl,
+                videoOnlyUrl = videoUrl,
+                durationMs = (info.duration.coerceAtLeast(0L)) * 1000L,
+                userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+            )
+        }.onFailure { errors.add("NP: ${it.message}") }.getOrNull()
+
+        if (newPipeRes != null) {
+            activeStreamUserAgent = newPipeRes.userAgent
+            return@withContext newPipeRes
+        }
+
         val vd = ensureVisitorData()
 
-        // 1. ANDROID_VR (direct URLs, no PoToken)
+        // 2. ANDROID_VR fallback
         val vrUa = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip"
         fetchInnerTubePlayer(
             videoId = videoId,
@@ -185,35 +215,15 @@ class InnerTubeClient {
             activeStreamUserAgent = it.userAgent
             return@withContext it
         }
+        lastError?.let { errors.add(it) }
 
-        // 2. IOS client
-        val iosUa = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)"
+        // 3. WEB_EMBEDDED_PLAYER fallback
         fetchInnerTubePlayer(
             videoId = videoId,
             endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-            clientName = "IOS",
-            clientVersion = "19.45.4",
-            userAgent = iosUa,
-            visitorData = vd,
-            extraClientFields = {
-                put("deviceMake", "Apple")
-                put("deviceModel", "iPhone16,2")
-                put("osName", "iPhone")
-                put("osVersion", "18.1.0.22B83")
-            }
-        )?.let {
-            activeStreamUserAgent = it.userAgent
-            return@withContext it
-        }
-
-        // 3. TVHTML5_SIMPLY_EMBEDDED_PLAYER
-        val tvUa = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36"
-        fetchInnerTubePlayer(
-            videoId = videoId,
-            endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            clientVersion = "2.0",
-            userAgent = tvUa,
+            clientName = "WEB_EMBEDDED_PLAYER",
+            clientVersion = "1.20260101.00.00",
+            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             visitorData = vd,
             extraClientFields = {},
             includeThirdPartyEmbed = true,
@@ -222,44 +232,15 @@ class InnerTubeClient {
             activeStreamUserAgent = it.userAgent
             return@withContext it
         }
+        lastError?.let { errors.add(it) }
 
-        // 4. NewPipeExtractor
-        val newPipeRes = runCatching {
-            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
-            val audioUrl = info.audioStreams
-                .filter { !it.content.isNullOrBlank() }
-                .maxByOrNull { it.averageBitrate }
-                ?.content
-                ?: info.videoStreams.firstOrNull { !it.content.isNullOrBlank() }?.content
-                ?: return@runCatching null
-
-            val videoUrl = info.videoOnlyStreams
-                .filter { !it.content.isNullOrBlank() && (it.format?.mimeType?.contains("mp4") == true) }
-                .minByOrNull { abs(it.height - 480) }
-                ?.content
-
-            ResolvedStreams(
-                audioUrl = audioUrl,
-                videoOnlyUrl = videoUrl,
-                durationMs = (info.duration.coerceAtLeast(0L)) * 1000L,
-                userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            )
-        }.onFailure { lastError = "NewPipe: ${it.message}" }.getOrNull()
-
-        if (newPipeRes != null) {
-            activeStreamUserAgent = newPipeRes.userAgent
-            return@withContext newPipeRes
-        }
-
-        // 5. Piped public API fallback
+        // 4. Piped public API fallback
         fetchFromPiped(videoId)?.let {
             activeStreamUserAgent = it.userAgent
             return@withContext it
         }
 
-        if (lastError == null) {
-            lastError = "YouTube не отдал аудиопоток"
-        }
+        lastError = errors.distinct().joinToString(" | ").ifBlank { "YouTube не отдал аудиопоток" }
         null
     }
 

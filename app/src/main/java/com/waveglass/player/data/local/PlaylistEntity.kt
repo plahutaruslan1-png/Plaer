@@ -2,6 +2,7 @@ package com.waveglass.player.data.local
 
 import androidx.room.Embedded
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Junction
 import androidx.room.PrimaryKey
 import androidx.room.Relation
@@ -15,7 +16,8 @@ data class PlaylistEntity(
 
 @Entity(
     tableName = "playlist_tracks",
-    primaryKeys = ["playlistId", "trackId"]
+    primaryKeys = ["playlistId", "trackId"],
+    indices = [Index(value = ["trackId"])]
 )
 data class PlaylistTrackCrossRef(
     val playlistId: Long,

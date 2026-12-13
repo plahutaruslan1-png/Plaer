@@ -159,11 +159,9 @@ fun WaveGlassRoot() {
                 } else {
                     val songs = app.innerTubeClient.searchSongs(cleanName)
                     ArtistProfile(
-                        summary = ArtistSummary(
-                            browseId = "",
-                            name = cleanName,
-                            thumbnailUrl = songs.firstOrNull()?.artworkUrl
-                        ),
+                        browseId = "",
+                        name = cleanName,
+                        thumbnailUrl = songs.firstOrNull()?.artworkUrl,
                         topTracks = songs
                     )
                 }
@@ -447,6 +445,7 @@ fun WaveGlassRoot() {
                     positionMs = positionMs,
                     durationMs = durationMs,
                     downloadProgress = downloadProgress[track.id],
+                    lyricsRepository = app.lyricsRepository,
                     onClose = { showNowPlaying = false },
                     onTogglePlay = { app.playerController.togglePlayPause() },
                     onNext = { app.playerController.playNext() },
@@ -456,7 +455,7 @@ fun WaveGlassRoot() {
                     onDownload = { app.downloadManager.downloadTrack(track) },
                     onOpenEqualizer = { showEqualizer = true },
                     onArtistClick = openArtistByName,
-                    onAddToPlaylist = { playlistTargetTrack = it }
+                    onAddToPlaylist = { playlistTargetTrack = track }
                 )
             }
         }

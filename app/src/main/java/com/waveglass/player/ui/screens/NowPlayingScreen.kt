@@ -54,6 +54,7 @@ import com.waveglass.player.ui.theme.GlassCyan
 import com.waveglass.player.ui.theme.GlassRose
 import com.waveglass.player.ui.theme.formatDuration
 import com.waveglass.player.ui.theme.liquidGlass
+import com.waveglass.player.ui.theme.liquidGlassButton
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 
@@ -84,6 +85,8 @@ fun NowPlayingScreen(
     ) {
         // 30-60s looping video clip or dynamic gradient background
         VideoOrGradientBackground(
+            trackId = track.id,
+            artworkUrl = track.artworkUrl,
             videoUrl = videoUrl,
             trackDurationMs = durationMs,
             isPlaying = isPlaying,
@@ -262,7 +265,7 @@ fun NowPlayingScreen(
                             .size(68.dp)
                             .clip(CircleShape)
                             .background(GlassCyan)
-                            .clickable(onClick = onTogglePlay),
+                            .liquidGlassButton(onClick = onTogglePlay),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(

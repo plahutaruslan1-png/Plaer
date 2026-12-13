@@ -17,5 +17,5 @@ enum class WaveNovelty(val label: String) {
 data class WaveSettings(
     val mood: WaveMood = WaveMood.MIX,
     val novelty: WaveNovelty = WaveNovelty.BALANCED,
-    val includeLocalTracks: Boolean = true
+    val includeLocalTracks: Boolean = false
 )

@@ -56,6 +56,7 @@ import com.waveglass.player.ui.theme.GlassCyan
 import com.waveglass.player.ui.theme.GlassViolet
 import com.waveglass.player.ui.theme.TrackRowItem
 import com.waveglass.player.ui.theme.liquidGlass
+import com.waveglass.player.ui.theme.liquidGlassButton
 import dev.chrisbanes.haze.HazeState
 
 @Composable
@@ -175,7 +176,7 @@ fun WaveHomeScreen(
                                     .size(56.dp)
                                     .clip(CircleShape)
                                     .background(Brush.linearGradient(listOf(GlassCyan, GlassViolet)))
-                                    .clickable(enabled = !isLoadingStream, onClick = onStartWave),
+                                    .liquidGlassButton(enabled = !isLoadingStream, onClick = onStartWave),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isLoadingStream) {

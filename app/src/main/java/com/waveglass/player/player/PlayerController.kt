@@ -38,6 +38,7 @@ class PlayerController(
     private var mediaController: MediaController? = null
     private var pendingPlayback: Pair<Track, Uri>? = null
     private var progressJob: Job? = null
+    private var prefetchJob: Job? = null
 
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
     val queue: StateFlow<List<Track>> = _queue.asStateFlow()
@@ -225,6 +226,7 @@ class PlayerController(
             if (offlineAudio != null) {
                 _currentVideoUrl.value = mergedTrack.localVideoClipPath?.takeIf { File(it).exists() }
                 startExoPlayback(mergedTrack, Uri.fromFile(File(offlineAudio)))
+                prefetchNextTracks()
                 _isLoadingStream.value = false
                 return@launch
             }
@@ -232,6 +234,7 @@ class PlayerController(
             // 2. Check local device track
             if (mergedTrack.source == TrackSource.LOCAL && mergedTrack.localUri != null) {
                 startExoPlayback(mergedTrack, Uri.parse(mergedTrack.localUri))
+                prefetchNextTracks()
                 _isLoadingStream.value = false
                 return@launch
             }
@@ -245,6 +248,7 @@ class PlayerController(
                     val withDuration = if (streams.durationMs > 0) mergedTrack.copy(durationMs = streams.durationMs) else mergedTrack
                     _currentTrack.value = withDuration
                     startExoPlayback(withDuration, Uri.parse(streams.audioUrl))
+                    prefetchNextTracks()
                 } else {
                     _errorMessage.value = "Нет аудио для «${mergedTrack.title}»: ${innerTubeClient.lastError ?: "поток недоступен"}"
                 }
@@ -275,6 +279,21 @@ class PlayerController(
         mc.setMediaItem(item)
         mc.prepare()
         mc.play()
+    }
+
+    private fun prefetchNextTracks() {
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            val list = _queue.value
+            val idx = _currentIndex.value
+            for (offset in 1..2) {
+                val nextTrack = list.getOrNull(idx + offset) ?: continue
+                val vid = nextTrack.youtubeVideoId ?: continue
+                if (nextTrack.localAudioPath == null) {
+                    innerTubeClient.prefetchStream(vid)
+                }
+            }
+        }
     }
 
     private fun replenishWave() {

@@ -232,24 +232,6 @@ fun WaveGlassRoot() {
             }
         }
 
-        // Top status / error banner
-        if (errorMessage != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 48.dp, start = 16.dp, end = 16.dp)
-                    .liquidGlass(hazeState = rootHazeState, shape = RoundedCornerShape(18.dp), tintAlpha = 0.28f)
-                    .clickable { app.playerController.clearError() }
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = errorMessage ?: "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFFB7185)
-                )
-            }
-        }
-
         // Floating MiniPlayer Pill + Liquid Glass Bottom Navigation (auto-hides in NowPlaying / Equalizer)
         AnimatedVisibility(
             visible = !showNowPlaying && !showEqualizer,
@@ -355,6 +337,24 @@ fun WaveGlassRoot() {
                 onUpdateProfile = { app.equalizerEngine.updateProfile(it) },
                 onClose = { showEqualizer = false }
             )
+        }
+
+        // Topmost status / error banner (always visible even over NowPlayingScreen)
+        if (errorMessage != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 56.dp, start = 16.dp, end = 16.dp)
+                    .liquidGlass(hazeState = null, shape = RoundedCornerShape(18.dp), tintAlpha = 0.85f)
+                    .clickable { app.playerController.clearError() }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = errorMessage ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFFB7185)
+                )
+            }
         }
     }
 }

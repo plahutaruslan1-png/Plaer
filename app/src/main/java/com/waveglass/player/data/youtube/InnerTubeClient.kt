@@ -31,7 +31,8 @@ import kotlin.math.abs
 data class ResolvedStreams(
     val audioUrl: String,
     val videoOnlyUrl: String?,
-    val durationMs: Long
+    val durationMs: Long,
+    val userAgent: String
 )
 
 class InnerTubeClient {
@@ -49,8 +50,34 @@ class InnerTubeClient {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val mediaTypeJson = "application/json; charset=utf-8".toMediaType()
+
+    @Volatile
+    var activeStreamUserAgent: String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+
+    @Volatile
     var lastError: String? = null
         private set
+
+    @Volatile
+    private var cachedVisitorData: String? = null
+
+    private fun ensureVisitorData(): String? {
+        cachedVisitorData?.let { return it }
+        val req = Request.Builder()
+            .url("https://music.youtube.com/sw.js_data")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: return null
+                val cleaned = raw.removePrefix(")]}'").trim()
+                val match = Regex(""(Cgt[a-zA-Z0-9_\-=%]+|Cg[a-zA-Z0-9_\-=%]{10,})"").find(cleaned)
+                val vd = match?.groupValues?.getOrNull(1)
+                if (!vd.isNullOrBlank()) cachedVisitorData = vd
+                vd
+            }
+        }.getOrNull()
+    }
 
     private fun webRemixContext() = buildJsonObject {
         putJsonObject("client") {
@@ -58,10 +85,12 @@ class InnerTubeClient {
             put("clientVersion", "1.20241120.01.00")
             put("hl", "ru")
             put("gl", "KZ")
+            cachedVisitorData?.let { put("visitorData", it) }
         }
     }
 
     suspend fun searchSongs(query: String): List<Track> = withContext(Dispatchers.IO) {
+        ensureVisitorData()
         val ytMusicResults = searchViaWebRemix(query)
         if (ytMusicResults.isNotEmpty()) return@withContext ytMusicResults
 
@@ -109,6 +138,7 @@ class InnerTubeClient {
     }
 
     suspend fun getRadioQueue(seedVideoId: String): List<Track> = withContext(Dispatchers.IO) {
+        ensureVisitorData()
         val body = buildJsonObject {
             put("context", webRemixContext())
             put("videoId", seedVideoId)
@@ -133,14 +163,17 @@ class InnerTubeClient {
 
     suspend fun getStreamUrls(videoId: String): ResolvedStreams? = withContext(Dispatchers.IO) {
         lastError = null
+        val vd = ensureVisitorData()
 
-        // 1. ANDROID_VR client (returns direct unencrypted URLs without PoToken)
+        // 1. ANDROID_VR (direct URLs, no PoToken)
+        val vrUa = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip"
         fetchInnerTubePlayer(
             videoId = videoId,
             endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
             clientName = "ANDROID_VR",
             clientVersion = "1.60.19",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip",
+            userAgent = vrUa,
+            visitorData = vd,
             extraClientFields = {
                 put("deviceMake", "Oculus")
                 put("deviceModel", "Quest 3")
@@ -148,15 +181,56 @@ class InnerTubeClient {
                 put("osName", "Android")
                 put("osVersion", "12L")
             }
-        )?.let { return@withContext it }
+        )?.let {
+            activeStreamUserAgent = it.userAgent
+            return@withContext it
+        }
 
-        // 2. NewPipeExtractor
+        // 2. IOS client
+        val iosUa = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)"
+        fetchInnerTubePlayer(
+            videoId = videoId,
+            endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            clientName = "IOS",
+            clientVersion = "19.45.4",
+            userAgent = iosUa,
+            visitorData = vd,
+            extraClientFields = {
+                put("deviceMake", "Apple")
+                put("deviceModel", "iPhone16,2")
+                put("osName", "iPhone")
+                put("osVersion", "18.1.0.22B83")
+            }
+        )?.let {
+            activeStreamUserAgent = it.userAgent
+            return@withContext it
+        }
+
+        // 3. TVHTML5_SIMPLY_EMBEDDED_PLAYER
+        val tvUa = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36"
+        fetchInnerTubePlayer(
+            videoId = videoId,
+            endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientVersion = "2.0",
+            userAgent = tvUa,
+            visitorData = vd,
+            extraClientFields = {},
+            includeThirdPartyEmbed = true,
+            videoIdForEmbed = videoId
+        )?.let {
+            activeStreamUserAgent = it.userAgent
+            return@withContext it
+        }
+
+        // 4. NewPipeExtractor
         val newPipeRes = runCatching {
             val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
             val audioUrl = info.audioStreams
                 .filter { !it.content.isNullOrBlank() }
                 .maxByOrNull { it.averageBitrate }
                 ?.content
+                ?: info.videoStreams.firstOrNull { !it.content.isNullOrBlank() }?.content
                 ?: return@runCatching null
 
             val videoUrl = info.videoOnlyStreams
@@ -167,32 +241,24 @@ class InnerTubeClient {
             ResolvedStreams(
                 audioUrl = audioUrl,
                 videoOnlyUrl = videoUrl,
-                durationMs = (info.duration.coerceAtLeast(0L)) * 1000L
+                durationMs = (info.duration.coerceAtLeast(0L)) * 1000L,
+                userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             )
         }.onFailure { lastError = "NewPipe: ${it.message}" }.getOrNull()
 
-        if (newPipeRes != null) return@withContext newPipeRes
+        if (newPipeRes != null) {
+            activeStreamUserAgent = newPipeRes.userAgent
+            return@withContext newPipeRes
+        }
 
-        // 3. IOS client fallback
-        fetchInnerTubePlayer(
-            videoId = videoId,
-            endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-            clientName = "IOS",
-            clientVersion = "19.45.4",
-            userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)",
-            extraClientFields = {
-                put("deviceMake", "Apple")
-                put("deviceModel", "iPhone16,2")
-                put("osName", "iPhone")
-                put("osVersion", "18.1.0.22B83")
-            }
-        )?.let { return@withContext it }
-
-        // 4. Piped public API fallback
-        fetchFromPiped(videoId)?.let { return@withContext it }
+        // 5. Piped public API fallback
+        fetchFromPiped(videoId)?.let {
+            activeStreamUserAgent = it.userAgent
+            return@withContext it
+        }
 
         if (lastError == null) {
-            lastError = "Не удалось получить аудиопоток (все 4 источника не ответили)"
+            lastError = "YouTube не отдал аудиопоток"
         }
         null
     }
@@ -203,7 +269,10 @@ class InnerTubeClient {
         clientName: String,
         clientVersion: String,
         userAgent: String,
-        extraClientFields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit
+        visitorData: String?,
+        extraClientFields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+        includeThirdPartyEmbed: Boolean = false,
+        videoIdForEmbed: String = ""
     ): ResolvedStreams? {
         val body = buildJsonObject {
             putJsonObject("context") {
@@ -212,7 +281,13 @@ class InnerTubeClient {
                     put("clientVersion", clientVersion)
                     put("hl", "ru")
                     put("gl", "KZ")
+                    if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
                     extraClientFields()
+                }
+                if (includeThirdPartyEmbed) {
+                    putJsonObject("thirdParty") {
+                        put("embedUrl", "https://www.youtube.com/watch?v=$videoIdForEmbed")
+                    }
                 }
             }
             put("videoId", videoId)
@@ -234,13 +309,17 @@ class InnerTubeClient {
                 }
                 val raw = resp.body?.string() ?: return null
                 val root = json.parseToJsonElement(raw).jsonObject
-                val status = root["playabilityStatus"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull
+                val statusObj = root["playabilityStatus"]?.jsonObject
+                val status = statusObj?.get("status")?.jsonPrimitive?.contentOrNull
+                val reason = statusObj?.get("reason")?.jsonPrimitive?.contentOrNull
                 val streamingData = root["streamingData"]?.jsonObject
                 if (streamingData == null) {
-                    lastError = "$clientName status=$status"
+                    lastError = "$clientName: $status ${reason ?: ""}".trim()
                     return null
                 }
+
                 val adaptive = streamingData["adaptiveFormats"]?.jsonArray ?: JsonArray(emptyList())
+                val formats = streamingData["formats"]?.jsonArray ?: JsonArray(emptyList())
 
                 var bestAudioUrl: String? = null
                 var bestAudioBitrate = -1
@@ -267,7 +346,25 @@ class InnerTubeClient {
                         }
                     }
                 }
-                bestAudioUrl?.let { ResolvedStreams(it, bestVideoUrl, durationMs) }
+
+                // Fallback to muxed formats (e.g. itag 18) if adaptiveFormats had no direct url
+                if (bestAudioUrl == null) {
+                    for (item in formats) {
+                        val obj = item.jsonObject
+                        val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: continue
+                        val dur = obj["approxDurationMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                        if (dur > 0) durationMs = dur
+                        bestAudioUrl = url
+                        if (bestVideoUrl == null) bestVideoUrl = url
+                        break
+                    }
+                }
+
+                if (bestAudioUrl == null) {
+                    lastError = "$clientName: нет прямых URL (возможно cipher)"
+                    return null
+                }
+                ResolvedStreams(bestAudioUrl, bestVideoUrl, durationMs, userAgent)
             }
         }.onFailure { lastError = "$clientName: ${it.message}" }.getOrNull()
     }
@@ -275,7 +372,8 @@ class InnerTubeClient {
     private fun fetchFromPiped(videoId: String): ResolvedStreams? {
         val instances = listOf(
             "https://pipedapi.kavin.rocks",
-            "https://pipedapi.adminforge.de"
+            "https://pipedapi.adminforge.de",
+            "https://pipedapi.leptons.xyz"
         )
         for (base in instances) {
             val res = runCatching {
@@ -301,7 +399,7 @@ class InnerTubeClient {
                             vOnly && mime.contains("mp4")
                         }?.get("url")?.jsonPrimitive?.contentOrNull
 
-                    ResolvedStreams(audioUrl, videoUrl, durSec * 1000L)
+                    ResolvedStreams(audioUrl, videoUrl, durSec * 1000L, "WaveGlassPlayer/1.0")
                 }
             }.getOrNull()
             if (res != null) return res

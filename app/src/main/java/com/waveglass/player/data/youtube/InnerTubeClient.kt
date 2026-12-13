@@ -71,7 +71,7 @@ class InnerTubeClient {
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string() ?: return null
                 val cleaned = raw.removePrefix(")]}'").trim()
-                val match = Regex(""(Cgt[a-zA-Z0-9_\-=%]+|Cg[a-zA-Z0-9_\-=%]{10,})"").find(cleaned)
+                val match = Regex("\"(Cgt[a-zA-Z0-9_\\-=%]+|Cg[a-zA-Z0-9_\\-=%]{10,})\"").find(cleaned)
                 val vd = match?.groupValues?.getOrNull(1)
                 if (!vd.isNullOrBlank()) cachedVisitorData = vd
                 vd
